@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  turbopack: {
+    root: __dirname,
+  },
+
   allowedDevOrigins: ['172.20.0.1', '192.168.137.1', 'localhost'],
 
   async headers() {

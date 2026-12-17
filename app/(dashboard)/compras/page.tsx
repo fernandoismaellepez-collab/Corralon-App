@@ -1,7 +1,19 @@
 'use client';
+
 import { useState, useEffect } from 'react';
-import { ShoppingCart, Plus, FileText, CheckCircle, Clock, X, Trash2, Building2 } from 'lucide-react';
+import {
+  ShoppingCart,
+  Plus,
+  FileText,
+  CheckCircle,
+  Clock,
+  X,
+  Trash2,
+  Building2,
+  Coins,
+} from 'lucide-react';
 import { useInventario } from '@/context/InventarioContext';
+import { calcularPuntosAcumulados } from '@/lib/monedaZeta';
 
 interface ItemOrdenCompra {
   productoId: string;
@@ -24,7 +36,7 @@ interface OrdenCompra {
 export default function ComprasYSolpesPage() {
   const [montado, setMontado] = useState(false);
   const [modalAbierto, setModalAbierto] = useState(false);
-  
+
   const { productos, registrarRecepcionCompra } = useInventario();
 
   const [proveedorSeleccionado, setProveedorSeleccionado] = useState('');
@@ -32,59 +44,103 @@ export default function ComprasYSolpesPage() {
   const [cantidadTemp, setCantidadTemp] = useState(1);
   const [itemsOrden, setItemsOrden] = useState<ItemOrdenCompra[]>([]);
   const [ordenes, setOrdenes] = useState<OrdenCompra[]>([]);
+  const [proveedoresLista, setProveedoresLista] = useState<any[]>([]);
 
   useEffect(() => {
     setMontado(true);
-    const guardadas = localStorage.getItem('corralon_ordenes_compra');
-    if (guardadas) {
-      try {
+    try {
+      const guardadas = localStorage.getItem('corralon_ordenes_compra');
+      if (guardadas) {
         setOrdenes(JSON.parse(guardadas));
-      } catch (e) {
-        console.error("Error al cargar órdenes", e);
       }
+    } catch (e) {
+      console.error('Error al cargar órdenes', e);
     }
   }, []);
+
+  useEffect(() => {
+    if (!montado) return;
+    try {
+      const provs =
+        localStorage.getItem('corralon_proveedores') ||
+        localStorage.getItem('proveedores');
+      if (provs) {
+        setProveedoresLista(JSON.parse(provs));
+      }
+    } catch (e) {
+      console.error('Error al cargar proveedores en compras', e);
+    }
+  }, [montado, modalAbierto]);
 
   const agregarItemAOrden = () => {
     if (!productoIdTemp) return;
     const prod = productos.find((p: any) => p.id === productoIdTemp);
     if (!prod) return;
-    const cant = Number(cantidadTemp) || 1;
+    const cant = Math.max(1, Number(cantidadTemp) || 1);
 
     let precioAsignado = Number(prod.precio) || 0;
     try {
-      const provsGuardados = localStorage.getItem('corralon_proveedores') || localStorage.getItem('proveedores');
+      const provsGuardados =
+        localStorage.getItem('corralon_proveedores') ||
+        localStorage.getItem('proveedores');
       if (provsGuardados && proveedorSeleccionado) {
         const listaProvs = JSON.parse(provsGuardados);
-        
-        // Limpieza flexible para encontrar el proveedor sin importar "S.A." o mayúsculas
-        const limpiar = (s: string) => s ? s.toLowerCase().replace(/s\.a\.|s\.r\.l\.|sa|srl/g, '').trim() : '';
+        const limpiar = (s: string) =>
+          s
+            ? s
+                .toLowerCase()
+                .replace(/s\.a\.|s\.r\.l\.|sa|srl/g, '')
+                .trim()
+            : '';
         const selLimpio = limpiar(proveedorSeleccionado);
 
         const provObj = listaProvs.find((p: any) => {
           const nombreProv = limpiar(p.nombre);
-          return nombreProv === selLimpio || nombreProv.includes(selLimpio) || selLimpio.includes(nombreProv);
+          return (
+            nombreProv === selLimpio ||
+            nombreProv.includes(selLimpio) ||
+            selLimpio.includes(nombreProv)
+          );
         });
 
         if (provObj && Array.isArray(provObj.productosOfrecidos)) {
           const idProdActual = String(prod.id).trim();
-          const codigoProdLimpio = prod.codigo ? String(prod.codigo).trim().toLowerCase() : '';
-          const nombreProdLimpio = prod.nombre ? String(prod.nombre).trim().toLowerCase() : '';
+          const codigoProdLimpio = prod.codigo
+            ? String(prod.codigo).trim().toLowerCase()
+            : '';
+          const nombreProdLimpio = prod.nombre
+            ? String(prod.nombre).trim().toLowerCase()
+            : '';
 
           const itemProv = provObj.productosOfrecidos.find((ip: any) => {
-            const ipId = String(ip.productoId || ip.id || ip.idProducto || '').trim();
-            const ipCod = String(ip.codigoProducto || ip.codigo || '').trim().toLowerCase();
-            const ipNom = String(ip.nombreProducto || ip.nombre || '').trim().toLowerCase();
+            const ipId = String(
+              ip.productoId || ip.id || ip.idProducto || ''
+            ).trim();
+            const ipCod = String(
+              ip.codigoProducto || ip.codigo || ''
+            )
+              .trim()
+              .toLowerCase();
+            const ipNom = String(
+              ip.nombreProducto || ip.nombre || ''
+            )
+              .trim()
+              .toLowerCase();
 
-            const matchId = ipId && ipId === idProdActual;
-            const matchCod = ipCod && codigoProdLimpio && ipCod === codigoProdLimpio;
-            const matchNom = ipNom && nombreProdLimpio && ipNom === nombreProdLimpio;
-
-            return matchId || matchCod || matchNom;
+            return (
+              (ipId && ipId === idProdActual) ||
+              (ipCod && codigoProdLimpio && ipCod === codigoProdLimpio) ||
+              (ipNom && nombreProdLimpio && ipNom === nombreProdLimpio)
+            );
           });
 
-          const precioEncontrado = itemProv 
-            ? Number(itemProv.precioUnitarioActual ?? itemProv.precio ?? itemProv.costo ?? 0)
+          const precioEncontrado = itemProv
+            ? Number(
+                itemProv.precioUnitarioActual ??
+                  itemProv.precio ??
+                  itemProv.costo ??
+                  0
+              )
             : 0;
 
           if (precioEncontrado > 0) {
@@ -93,10 +149,10 @@ export default function ComprasYSolpesPage() {
         }
       }
     } catch (e) {
-      console.error("Error obteniendo precio de costo del proveedor", e);
+      console.error('Error obteniendo precio de costo del proveedor', e);
     }
 
-    const existeIndex = itemsOrden.findIndex(i => i.productoId === prod.id);
+    const existeIndex = itemsOrden.findIndex((i) => i.productoId === prod.id);
     if (existeIndex >= 0) {
       const nuevos = [...itemsOrden];
       nuevos[existeIndex].cantidad += cant;
@@ -110,8 +166,8 @@ export default function ComprasYSolpesPage() {
           codigo: prod.codigo || 'S/C',
           nombre: prod.nombre,
           cantidad: cant,
-          precioEstimado: precioAsignado
-        }
+          precioEstimado: precioAsignado,
+        },
       ]);
     }
     setProductoIdTemp('');
@@ -122,19 +178,27 @@ export default function ComprasYSolpesPage() {
     setItemsOrden(itemsOrden.filter((_, i) => i !== index));
   };
 
+  const totalOrdenActual = itemsOrden.reduce(
+    (acc, item) => acc + item.precioEstimado * item.cantidad,
+    0
+  );
+  const puntosReferenciaActual = calcularPuntosAcumulados(
+    totalOrdenActual,
+    'basico'
+  );
+
   const guardarOrdenCompra = (e: React.FormEvent) => {
     e.preventDefault();
     if (!proveedorSeleccionado || itemsOrden.length === 0) return;
 
-    const totalEstimado = itemsOrden.reduce((acc, item) => acc + (item.precioEstimado * item.cantidad), 0);
     const nuevaOrden: OrdenCompra = {
       id: `OC-${Date.now()}`,
       nroOrden: `#OC-${Math.floor(1000 + Math.random() * 9000)}`,
       proveedorNombre: proveedorSeleccionado,
       fecha: new Date().toISOString().split('T')[0],
       items: itemsOrden,
-      totalEstimado,
-      estado: 'Pendiente'
+      totalEstimado: totalOrdenActual,
+      estado: 'Pendiente',
     };
 
     const nuevasOrdenes = [nuevaOrden, ...ordenes];
@@ -147,38 +211,26 @@ export default function ComprasYSolpesPage() {
   };
 
   const marcarComoRecibida = (id: string) => {
-    const orden = ordenes.find(o => o.id === id);
-    
+    const orden = ordenes.find((o) => o.id === id);
+
     if (orden && orden.estado === 'Pendiente') {
-      const itemsParaInventario = orden.items.map(it => ({
+      const itemsParaInventario = orden.items.map((it) => ({
         productoId: it.productoId,
-        cantidad: it.cantidad
+        cantidad: it.cantidad,
       }));
 
       registrarRecepcionCompra(itemsParaInventario);
     }
 
-    const actualizadas = ordenes.map(o => o.id === id ? { ...o, estado: 'Recibida' as const } : o);
+    const actualizadas = ordenes.map((o) =>
+      o.id === id ? { ...o, estado: 'Recibida' as const } : o
+    );
     setOrdenes(actualizadas);
     localStorage.setItem('corralon_ordenes_compra', JSON.stringify(actualizadas));
   };
 
-  const pendientesCount = ordenes.filter(o => o.estado === 'Pendiente').length;
-  const recibidasCount = ordenes.filter(o => o.estado === 'Recibida').length;
-
-  const [proveedoresLista, setProveedoresLista] = useState<any[]>([]);
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const provs = localStorage.getItem('corralon_proveedores') || localStorage.getItem('proveedores');
-      if (provs) {
-        try {
-          setProveedoresLista(JSON.parse(provs));
-        } catch (e) {
-          console.error("Error al cargar proveedores en compras", e);
-        }
-      }
-    }
-  }, [modalAbierto]);
+  const pendientesCount = ordenes.filter((o) => o.estado === 'Pendiente').length;
+  const recibidasCount = ordenes.filter((o) => o.estado === 'Recibida').length;
 
   if (!montado) return null;
 
@@ -194,7 +246,7 @@ export default function ComprasYSolpesPage() {
             Gestión de abastecimiento a proveedores y reposición de stock del corralón.
           </p>
         </div>
-        <button 
+        <button
           onClick={() => setModalAbierto(true)}
           className="flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold px-5 py-2.5 rounded-xl transition-all cursor-pointer shadow-lg shadow-amber-500/10"
         >
@@ -243,9 +295,14 @@ export default function ComprasYSolpesPage() {
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {ordenes.map((ord, ordIdx) => (
-                  <tr key={`${ord.id}-${ordIdx}`} className="hover:bg-slate-800/40 transition-colors">
+                  <tr
+                    key={`${ord.id}-${ordIdx}`}
+                    className="hover:bg-slate-800/40 transition-colors"
+                  >
                     <td className="px-5 py-4 font-mono text-xs">
-                      <span className="font-bold text-amber-500 text-sm">{ord.nroOrden}</span>
+                      <span className="font-bold text-amber-500 text-sm">
+                        {ord.nroOrden}
+                      </span>
                       <div className="text-slate-500 mt-0.5">{ord.fecha}</div>
                     </td>
                     <td className="px-5 py-4 font-medium text-slate-100 flex items-center gap-2">
@@ -255,20 +312,37 @@ export default function ComprasYSolpesPage() {
                     <td className="px-5 py-4">
                       <div className="space-y-1 max-w-sm">
                         {ord.items.map((it, idx) => (
-                          <div key={`item-${idx}`} className="text-xs bg-slate-950 px-2.5 py-1 rounded border border-slate-800 flex justify-between">
-                            <span>{it.cantidad}x {it.nombre}</span>
-                            <span className="text-slate-400 font-mono">${(it.precioEstimado * it.cantidad).toLocaleString('es-AR')}</span>
+                          <div
+                            key={`item-${idx}`}
+                            className="text-xs bg-slate-950 px-2.5 py-1 rounded border border-slate-800 flex justify-between"
+                          >
+                            <span>
+                              {it.cantidad}x {it.nombre}
+                            </span>
+                            <span className="text-slate-400 font-mono">
+                              $
+                              {(
+                                it.precioEstimado * it.cantidad
+                              ).toLocaleString('es-AR')}
+                            </span>
                           </div>
                         ))}
                       </div>
                     </td>
                     <td className="px-5 py-4 text-right font-bold text-emerald-400">
-                      ${ord.totalEstimado.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                      $
+                      {ord.totalEstimado.toLocaleString('es-AR', {
+                        minimumFractionDigits: 2,
+                      })}
                     </td>
                     <td className="px-5 py-4 text-center">
-                      <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        ord.estado === 'Pendiente' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                      }`}>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                          ord.estado === 'Pendiente'
+                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                            : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                        }`}
+                      >
                         {ord.estado}
                       </span>
                     </td>
@@ -291,7 +365,9 @@ export default function ComprasYSolpesPage() {
       ) : (
         <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-xl p-12 text-center text-slate-400 space-y-3">
           <ShoppingCart className="w-12 h-12 text-slate-600 mx-auto" />
-          <h3 className="text-lg font-bold text-slate-200">No hay órdenes de compra registradas</h3>
+          <h3 className="text-lg font-bold text-slate-200">
+            No hay órdenes de compra registradas
+          </h3>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
             Desde este módulo podrás generar y realizar el seguimiento de tus pedidos a corralones y fábricas mayoristas.
           </p>
@@ -306,7 +382,7 @@ export default function ComprasYSolpesPage() {
                 <ShoppingCart className="w-5 h-5 text-amber-500" />
                 Generar Orden de Compra
               </h3>
-              <button 
+              <button
                 onClick={() => setModalAbierto(false)}
                 className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
               >
@@ -316,7 +392,9 @@ export default function ComprasYSolpesPage() {
 
             <form onSubmit={guardarOrdenCompra} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-amber-400 uppercase tracking-wider mb-1">Proveedor / Mayorista</label>
+                <label className="block text-xs font-bold text-amber-400 uppercase tracking-wider mb-1">
+                  Proveedor / Mayorista
+                </label>
                 <select
                   required
                   value={proveedorSeleccionado}
@@ -326,18 +404,28 @@ export default function ComprasYSolpesPage() {
                   <option value="">-- Seleccionar Proveedor --</option>
                   {proveedoresLista && proveedoresLista.length > 0 ? (
                     proveedoresLista.map((prov: any, provIdx: number) => (
-                      <option key={`prov-${prov.idProveedor || provIdx}`} value={prov.nombre}>
-                        {prov.nombre} {prov.cuit && prov.cuit !== 'No especificado' ? `(CUIT: ${prov.cuit})` : ''}
+                      <option
+                        key={`prov-${prov.idProveedor || provIdx}`}
+                        value={prov.nombre}
+                      >
+                        {prov.nombre}{' '}
+                        {prov.cuit && prov.cuit !== 'No especificado'
+                          ? `(CUIT: ${prov.cuit})`
+                          : ''}
                       </option>
                     ))
                   ) : (
-                    <option value="" disabled>No hay proveedores cargados</option>
+                    <option value="" disabled>
+                      No hay proveedores cargados
+                    </option>
                   )}
                 </select>
               </div>
 
               <div className="space-y-2 pt-2 border-t border-slate-800">
-                <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider">Agregar Materiales a la Orden</label>
+                <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider">
+                  Agregar Materiales a la Orden
+                </label>
                 <div className="flex gap-2 items-end">
                   <div className="flex-1">
                     <select
@@ -345,9 +433,14 @@ export default function ComprasYSolpesPage() {
                       onChange={(e) => setProductoIdTemp(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs rounded-lg px-3 py-2.5 focus:outline-none focus:border-amber-500"
                     >
-                      <option value="">-- Seleccionar producto del inventario --</option>
+                      <option value="">
+                        -- Seleccionar producto del inventario --
+                      </option>
                       {productos.map((p: any, pIdx: number) => (
-                        <option key={`prod-opt-${p.id || p.codigo}-${pIdx}`} value={p.id}>
+                        <option
+                          key={`prod-opt-${p.id || p.codigo}-${pIdx}`}
+                          value={p.id}
+                        >
                           {p.codigo} - {p.nombre} (Stock actual: {p.stockActual})
                         </option>
                       ))}
@@ -358,7 +451,11 @@ export default function ComprasYSolpesPage() {
                       type="number"
                       min="1"
                       value={cantidadTemp}
-                      onChange={(e) => setCantidadTemp(Math.max(1, parseInt(e.target.value) || 1))}
+                      onChange={(e) =>
+                        setCantidadTemp(
+                          Math.max(1, parseInt(e.target.value, 10) || 1)
+                        )
+                      }
                       className="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs rounded-lg px-3 py-2.5 text-center focus:outline-none focus:border-amber-500"
                       placeholder="Cant"
                     />
@@ -375,11 +472,24 @@ export default function ComprasYSolpesPage() {
                 <div className="space-y-2 max-h-48 overflow-y-auto mt-2">
                   {itemsOrden.length > 0 ? (
                     itemsOrden.map((item, index) => (
-                      <div key={`orden-item-${index}`} className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl flex items-center justify-between">
+                      <div
+                        key={`orden-item-${index}`}
+                        className="bg-slate-950 border border-slate-800 p-2.5 rounded-xl flex items-center justify-between"
+                      >
                         <div>
-                          <span className="font-bold text-slate-100 text-xs">{item.cantidad}x {item.nombre}</span>
+                          <span className="font-bold text-slate-100 text-xs">
+                            {item.cantidad}x {item.nombre}
+                          </span>
                           <div className="text-[11px] text-slate-400 font-mono">
-                            Costo Unitario: ${item.precioEstimado.toLocaleString('es-AR')} | Subtotal: <strong className="text-emerald-400">${(item.precioEstimado * item.cantidad).toLocaleString('es-AR')}</strong>
+                            Costo Unitario: $
+                            {item.precioEstimado.toLocaleString('es-AR')} |
+                            Subtotal:{' '}
+                            <strong className="text-emerald-400">
+                              $
+                              {(
+                                item.precioEstimado * item.cantidad
+                              ).toLocaleString('es-AR')}
+                            </strong>
                           </div>
                         </div>
                         <button
@@ -397,6 +507,21 @@ export default function ComprasYSolpesPage() {
                     </div>
                   )}
                 </div>
+
+                {itemsOrden.length > 0 && (
+                  <div className="bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs">
+                    <span className="text-slate-400 font-mono">
+                      Total estimado:{' '}
+                      <strong className="text-emerald-400">
+                        ${totalOrdenActual.toLocaleString('es-AR')}
+                      </strong>
+                    </span>
+                    <span className="text-slate-400 font-mono inline-flex items-center gap-1">
+                      <Coins className="w-3.5 h-3.5 text-amber-400" />
+                      Ref. 1%: {puntosReferenciaActual.toLocaleString('es-AR')} MZ
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">

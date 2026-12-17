@@ -1,21 +1,29 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useInventario, Pedido } from '@/context/InventarioContext';
-import { 
-  CheckCircle2, 
-  Search, 
-  Truck, 
-  Eye, 
-  FileText, 
-  Printer, 
+import {
+  CONFIG_MONEDA_ZETA,
+  type NivelCashbackZeta,
+  calcularMaximoCanjeTicket,
+  calcularPuntosAcumulados,
+  procesarMonedaZetaEnVenta,
+} from '@/lib/monedaZeta';
+import {
+  CheckCircle2,
+  Search,
+  Truck,
+  Eye,
+  FileText,
+  Printer,
   X,
   DollarSign,
-  MessageCircle
+  MessageCircle,
+  Coins,
 } from 'lucide-react';
 
 export default function VentasPage() {
-  const { pedidos, rolUsuario } = useInventario();
+  const { pedidos, clientes, guardarClientesZeta, rolUsuario } = useInventario();
   const [montado, setMontado] = useState(false);
 
   useEffect(() => {
@@ -25,6 +33,71 @@ export default function VentasPage() {
   const [busqueda, setBusqueda] = useState('');
   const [modalDetalleAbierto, setModalDetalleAbierto] = useState(false);
   const [pedidoSeleccionado, setPedidoSeleccionado] = useState<Pedido | null>(null);
+
+  // Estado Moneda Zeta en el modal de la venta
+  const [nivelCashback, setNivelCashback] = useState<NivelCashbackZeta>('basico');
+  const [puntosCanjeInput, setPuntosCanjeInput] = useState<string>('0');
+  const [procesandoZeta, setProcesandoZeta] = useState(false);
+  const [mensajeZeta, setMensajeZeta] = useState('');
+
+  const buscarClienteDePedido = (ped: Pedido | null) => {
+    if (!ped) return undefined;
+    return clientes.find(
+      (c) =>
+        (ped.clienteId && c.id === ped.clienteId) ||
+        (ped.nombreCliente &&
+          c.nombre.trim().toLowerCase() === ped.nombreCliente.trim().toLowerCase())
+    );
+  };
+
+  const clienteVenta = useMemo(
+    () => buscarClienteDePedido(pedidoSeleccionado),
+    [clientes, pedidoSeleccionado]
+  );
+
+  const saldoClienteVenta = Number(clienteVenta?.saldoMonedaZeta) || 0;
+  const totalVentaActual = Number(pedidoSeleccionado?.total) || 0;
+
+  const { maximoPermitidoTicket, maximoCanjeable } = calcularMaximoCanjeTicket(
+    totalVentaActual,
+    saldoClienteVenta
+  );
+
+  const puntosACanjearValidos = Math.max(
+    0,
+    Math.min(Math.floor(Number(puntosCanjeInput) || 0), maximoCanjeable)
+  );
+  const montoNetoEstimado = Math.max(0, totalVentaActual - puntosACanjearValidos);
+  const puntosAAcreditarEstimados = calcularPuntosAcumulados(
+    montoNetoEstimado,
+    nivelCashback
+  );
+
+  const handleAplicarMonedaZetaEnVenta = async () => {
+    if (!pedidoSeleccionado || !clienteVenta) return;
+
+    setProcesandoZeta(true);
+    setMensajeZeta('');
+    try {
+      const { clientesActualizados, descuentoAplicado, puntosGanados } =
+        procesarMonedaZetaEnVenta(
+          clientes,
+          clienteVenta.id,
+          totalVentaActual,
+          puntosACanjearValidos,
+          nivelCashback,
+          pedidoSeleccionado.nroPedido
+        );
+
+      await guardarClientesZeta(clientesActualizados);
+      setPuntosCanjeInput('0');
+      setMensajeZeta(
+        `Listo: se aplicaron $${descuentoAplicado.toLocaleString('es-AR')} de canje y se acreditaron +${puntosGanados.toLocaleString('es-AR')} MZ (vigencia ${CONFIG_MONEDA_ZETA.diasVigencia} días) a ${clienteVenta.nombre}.`
+      );
+    } finally {
+      setProcesandoZeta(false);
+    }
+  };
 
   const handleImprimirRemito = (pedido: Pedido) => {
     const ventanaImpresion = window.open('', '_blank');
@@ -158,9 +231,9 @@ export default function VentasPage() {
   const pedidosFiltrados = montado ? pedidos.filter(p => {
     const estadoLimpio = (p.estado || '').trim().toLowerCase();
     const esFinalizado = estadoLimpio === 'entregado' || estadoLimpio === 'finalizado';
-    
-    const coincideTexto = 
-      (p.nombreCliente || '').toLowerCase().includes(busqueda.toLowerCase()) || 
+
+    const coincideTexto =
+      (p.nombreCliente || '').toLowerCase().includes(busqueda.toLowerCase()) ||
       (p.nroPedido || '').toLowerCase().includes(busqueda.toLowerCase()) ||
       (p.direccionEntrega || '').toLowerCase().includes(busqueda.toLowerCase());
 
@@ -180,7 +253,7 @@ export default function VentasPage() {
             {rolUsuario === 'operador' ? 'Cierre de Caja Diario (Ventas de Hoy)' : 'Historial de Ventas y Facturación'}
           </h1>
           <p className="text-slate-400 mt-1">
-            {rolUsuario === 'operador' 
+            {rolUsuario === 'operador'
               ? 'Control de operaciones realizadas en la jornada actual. Se reinicia automáticamente cada día.'
               : 'Registro y control de todas las operaciones y pedidos completados exitosamente.'
             }
@@ -232,70 +305,85 @@ export default function VentasPage() {
                   </td>
                 </tr>
               ) : pedidosFiltrados.length > 0 ? (
-                pedidosFiltrados.map((ped) => (
-                  <tr key={ped.nroPedido} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="font-mono font-bold text-emerald-400">{ped.nroPedido}</div>
-                      <div className="text-xs text-slate-400">{ped.fecha}</div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="font-semibold text-slate-100">{ped.nombreCliente}</div>
-                      <div className="text-xs text-slate-400">{ped.direccionEntrega} {ped.telefonoCliente && `• Tel: ${ped.telefonoCliente}`}</div>
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${
-                        ped.requiereGrua === 'SI' 
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30' 
-                          : 'bg-slate-800 text-slate-400 border border-slate-700'
-                      }`}>
-                        <Truck className="w-3.5 h-3.5" />
-                        {ped.requiereGrua === 'SI' ? 'Sí' : 'No'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {ped.estado}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-right font-mono font-bold text-slate-100">
-                      ${ped.total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <div className="flex items-center justify-center gap-2">
-                        <button
-                          onClick={() => {
-                            setPedidoSeleccionado(ped);
-                            setModalDetalleAbierto(true);
-                          }}
-                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg transition-colors border border-slate-700 cursor-pointer"
-                          title="Ver Detalle de Venta"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleImprimirRemito(ped)}
-                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors border border-slate-700 cursor-pointer"
-                          title="Imprimir Comprobante"
-                        >
-                          <Printer className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleEnviarWhatsApp(ped)}
-                          className="p-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white rounded-lg transition-colors border border-emerald-500/30 cursor-pointer"
-                          title="Enviar por WhatsApp"
-                        >
-                          <MessageCircle className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                pedidosFiltrados.map((ped) => {
+                  const cliFila = buscarClienteDePedido(ped);
+                  const saldoFila = Number(cliFila?.saldoMonedaZeta) || 0;
+
+                  return (
+                    <tr key={ped.nroPedido} className="hover:bg-slate-800/40 transition-colors">
+                      <td className="px-6 py-4">
+                        <div className="font-mono font-bold text-emerald-400">{ped.nroPedido}</div>
+                        <div className="text-xs text-slate-400">{ped.fecha}</div>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="font-semibold text-slate-100 flex items-center gap-2 flex-wrap">
+                          <span>{ped.nombreCliente}</span>
+                          {cliFila && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              <Coins className="w-3 h-3" />
+                              {saldoFila.toLocaleString('es-AR')} MZ
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400">{ped.direccionEntrega} {ped.telefonoCliente && `• Tel: ${ped.telefonoCliente}`}</div>
+                      </td>
+                      <td className="px-6 py-4 text-center">
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold ${
+                          ped.requiereGrua === 'SI'
+                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                            : 'bg-slate-800 text-slate-400 border border-slate-700'
+                        }`}>
+                          <Truck className="w-3.5 h-3.5" />
+                          {ped.requiereGrua === 'SI' ? 'Sí' : 'No'}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-center">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {ped.estado}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-right font-mono font-bold text-slate-100">
+                        ${ped.total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="px-6 py-4 text-center">
+                        <div className="flex items-center justify-center gap-2">
+                          <button
+                            onClick={() => {
+                              setPedidoSeleccionado(ped);
+                              setPuntosCanjeInput('0');
+                              setMensajeZeta('');
+                              setModalDetalleAbierto(true);
+                            }}
+                            className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg transition-colors border border-slate-700 cursor-pointer"
+                            title="Ver Detalle y Moneda Zeta"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleImprimirRemito(ped)}
+                            className="p-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors border border-slate-700 cursor-pointer"
+                            title="Imprimir Comprobante"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleEnviarWhatsApp(ped)}
+                            className="p-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white rounded-lg transition-colors border border-emerald-500/30 cursor-pointer"
+                            title="Enviar por WhatsApp"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
                   <td colSpan={6} className="px-6 py-12 text-center text-slate-500">
-                    {rolUsuario === 'operador' 
-                      ? 'No hay ventas registradas en el día de hoy para el cierre de caja.' 
+                    {rolUsuario === 'operador'
+                      ? 'No hay ventas registradas en el día de hoy para el cierre de caja.'
                       : 'No hay ventas finalizadas registradas todavía.'
                     }
                   </td>
@@ -351,6 +439,91 @@ export default function VentasPage() {
                 <div>
                   <span className="text-slate-400">Total Facturado:</span> <strong className="text-slate-100 font-mono">${pedidoSeleccionado.total.toLocaleString('es-AR')}</strong>
                 </div>
+              </div>
+
+              {/* Bloque rápido Moneda Zeta sobre esta venta */}
+              <div className="bg-slate-950/90 border border-amber-500/25 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-400 uppercase tracking-wider">
+                    <Coins className="w-4 h-4" />
+                    <span>Moneda Zeta en este comprobante</span>
+                  </div>
+                  {clienteVenta ? (
+                    <span className="text-xs font-semibold text-amber-300">
+                      Saldo cliente: {saldoClienteVenta.toLocaleString('es-AR')} MZ (${saldoClienteVenta.toLocaleString('es-AR')} ARS)
+                    </span>
+                  ) : (
+                    <span className="text-xs text-slate-500">
+                      Cliente no vinculado en agenda
+                    </span>
+                  )}
+                </div>
+
+                {clienteVenta && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <label className="block text-slate-400 mb-1">Nivel cashback</label>
+                        <select
+                          value={nivelCashback}
+                          onChange={(e) => setNivelCashback(e.target.value as NivelCashbackZeta)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-100"
+                        >
+                          <option value="basico">Básico (1%)</option>
+                          <option value="intermedio">Intermedio (3%)</option>
+                          <option value="alto_margen">Alto margen (5%)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-slate-400 mb-1">
+                          <span>Canjear puntos (máx. {maximoCanjeable.toLocaleString('es-AR')})</span>
+                          <button
+                            type="button"
+                            onClick={() => setPuntosCanjeInput(String(maximoCanjeable))}
+                            className="text-amber-400 hover:underline cursor-pointer"
+                          >
+                            Máx 25% (${maximoPermitidoTicket.toLocaleString('es-AR')})
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          max={maximoCanjeable}
+                          value={puntosCanjeInput}
+                          onChange={(e) => setPuntosCanjeInput(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs">
+                      <div className="space-x-3">
+                        <span className="text-slate-400">
+                          Canje: <strong className="text-amber-400">-{puntosACanjearValidos.toLocaleString('es-AR')} MZ</strong>
+                        </span>
+                        <span className="text-slate-400">
+                          Acredita: <strong className="text-emerald-400">+{puntosAAcreditarEstimados.toLocaleString('es-AR')} MZ</strong>
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={procesandoZeta || (puntosACanjearValidos <= 0 && puntosAAcreditarEstimados <= 0)}
+                        onClick={handleAplicarMonedaZetaEnVenta}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold transition cursor-pointer disabled:opacity-40"
+                      >
+                        {procesandoZeta ? 'Guardando...' : 'Registrar en Moneda Zeta'}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {mensajeZeta && (
+                  <div className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2">
+                    {mensajeZeta}
+                  </div>
+                )}
               </div>
 
               <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Productos Facturados en esta Venta</h3>

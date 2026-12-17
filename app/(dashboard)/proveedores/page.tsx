@@ -1,10 +1,21 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ProveedoresProvider, useProveedores } from '@/context/ProveedoresContext';
 import { useInventario } from '@/context/InventarioContext';
 import { Proveedor } from '@/types/proveedores';
-import { Building2, Plus, Search, Trash2, X, History, Tag, ArrowUpRight } from 'lucide-react';
+import {
+  Building2,
+  Plus,
+  Search,
+  Trash2,
+  X,
+  History,
+  Tag,
+  ArrowUpRight,
+  Coins,
+} from 'lucide-react';
+import { calcularPuntosAcumulados } from '@/lib/monedaZeta';
 
 function ProveedoresContent() {
   const [mounted, setMounted] = useState(false);
@@ -13,12 +24,19 @@ function ProveedoresContent() {
     setMounted(true);
   }, []);
 
-  const { proveedores, agregarProveedor, eliminarProveedor, agregarOActualizarPrecioProducto } = useProveedores();
-  const { productos, agregarProveedor: agregarProveedorInventario } = useInventario() as any;
+  const {
+    proveedores,
+    agregarProveedor,
+    eliminarProveedor,
+    agregarOActualizarPrecioProducto,
+  } = useProveedores();
+  const { productos, agregarProveedor: agregarProveedorInventario } =
+    useInventario() as any;
 
   const [busqueda, setBusqueda] = useState('');
   const [modalAbierto, setModalAbierto] = useState(false);
-  const [proveedorSeleccionado, setProveedorSeleccionado] = useState<Proveedor | null>(null);
+  const [proveedorSeleccionado, setProveedorSeleccionado] =
+    useState<Proveedor | null>(null);
   const [modalPrecioAbierto, setModalPrecioAbierto] = useState(false);
 
   // Estados del formulario de Nuevo Proveedor
@@ -35,23 +53,32 @@ function ProveedoresContent() {
 
   // Sincronización en tiempo real
   useEffect(() => {
-    if (proveedorSeleccionado) {
-      const actualizado = (proveedores || []).find((p: Proveedor) => p.idProveedor === proveedorSeleccionado.idProveedor);
-      if (actualizado) {
-        setProveedorSeleccionado(actualizado);
-      }
+    if (!proveedorSeleccionado) return;
+    const actualizado = (proveedores || []).find(
+      (p: Proveedor) => p.idProveedor === proveedorSeleccionado.idProveedor
+    );
+    if (
+      actualizado &&
+      JSON.stringify(actualizado) !== JSON.stringify(proveedorSeleccionado)
+    ) {
+      setProveedorSeleccionado(actualizado);
     }
   }, [proveedores, proveedorSeleccionado]);
+
+  const puntosReferenciaNuevoCosto = useMemo(() => {
+    const monto = parseFloat(nuevoPrecio) || 0;
+    return calcularPuntosAcumulados(monto, 'basico');
+  }, [nuevoPrecio]);
 
   if (!mounted) {
     return null;
   }
 
-  // Sin filtros restrictivos: muestra todos los proveedores reales de la base de datos
   const proveedoresFiltrados = (proveedores || []).filter((p: Proveedor) => {
     return (
       p.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-      (p.direccion && p.direccion.toLowerCase().includes(busqueda.toLowerCase()))
+      (p.direccion &&
+        p.direccion.toLowerCase().includes(busqueda.toLowerCase()))
     );
   });
 
@@ -66,7 +93,7 @@ function ProveedoresContent() {
       cuit,
       email,
       productosOfrecidos: [],
-      observaciones
+      observaciones,
     });
 
     if (agregarProveedorInventario) {
@@ -75,7 +102,7 @@ function ProveedoresContent() {
         telefono,
         email,
         direccion,
-        cuit
+        cuit,
       });
     }
 
@@ -92,7 +119,9 @@ function ProveedoresContent() {
     e.preventDefault();
     if (!proveedorSeleccionado || !productoIdSeleccionado || !nuevoPrecio) return;
 
-    const productoEnInventario = productos.find((p: { id: string }) => p.id === productoIdSeleccionado);
+    const productoEnInventario = productos.find(
+      (p: { id: string }) => p.id === productoIdSeleccionado
+    );
     if (!productoEnInventario) return;
 
     agregarOActualizarPrecioProducto(
@@ -116,7 +145,9 @@ function ProveedoresContent() {
             <Building2 className="w-8 h-8 text-amber-500" />
             Gestión de Proveedores
           </h1>
-          <p className="text-slate-400 mt-1">Administra tus proveedores, costos de compra e histórico de precios.</p>
+          <p className="text-slate-400 mt-1">
+            Administra tus proveedores, costos de compra e histórico de precios.
+          </p>
         </div>
         <button
           onClick={() => setModalAbierto(true)}
@@ -159,25 +190,41 @@ function ProveedoresContent() {
               </tr>
             ) : (
               proveedoresFiltrados.map((prov: Proveedor) => (
-                <tr key={prov.idProveedor} className="hover:bg-slate-800/40 transition-colors">
+                <tr
+                  key={prov.idProveedor}
+                  className="hover:bg-slate-800/40 transition-colors"
+                >
                   <td className="px-6 py-4">
                     <span className="text-xs font-mono bg-slate-950 text-amber-500 px-2.5 py-1 rounded border border-slate-800 mr-2 font-bold">
                       #{prov.idProveedor}
                     </span>
-                    <div className="font-medium text-white inline-block">{prov.nombre}</div>
-                    {prov.observaciones && <div className="text-xs text-slate-500 mt-0.5">{prov.observaciones}</div>}
+                    <div className="font-medium text-white inline-block">
+                      {prov.nombre}
+                    </div>
+                    {prov.observaciones && (
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {prov.observaciones}
+                      </div>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-sm text-slate-300">
                     <div>📞 {prov.telefono || 'Sin teléfono'}</div>
-                    <div className="text-xs text-slate-500">{prov.email || 'Sin email'}</div>
+                    <div className="text-xs text-slate-500">
+                      {prov.email || 'Sin email'}
+                    </div>
                   </td>
                   <td className="px-6 py-4 text-sm text-slate-300">
                     <div>{prov.direccion || 'Sin dirección'}</div>
-                    <div className="text-xs text-slate-500">CUIT: {prov.cuit || 'No especificado'}</div>
+                    <div className="text-xs text-slate-500">
+                      CUIT: {prov.cuit || 'No especificado'}
+                    </div>
                   </td>
                   <td className="px-6 py-4 text-center">
                     <span className="px-3 py-1 bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-full text-xs font-semibold">
-                      {prov.productosOfrecidos ? prov.productosOfrecidos.length : 0} artículos
+                      {prov.productosOfrecidos
+                        ? prov.productosOfrecidos.length
+                        : 0}{' '}
+                      artículos
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right space-x-3">
@@ -208,42 +255,52 @@ function ProveedoresContent() {
           <div className="bg-slate-900 border border-slate-800 w-full max-w-lg rounded-2xl p-6 shadow-2xl relative text-slate-100">
             <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-6">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-amber-500" /> Agregar Nuevo Proveedor
+                <Building2 className="w-5 h-5 text-amber-500" /> Agregar Nuevo
+                Proveedor
               </h3>
-              <button onClick={() => setModalAbierto(false)} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer">
+              <button
+                onClick={() => setModalAbierto(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSubmitProveedor} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Nombre o Razón Social *</label>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Nombre o Razón Social *
+                </label>
                 <input
                   type="text"
                   required
                   value={nombre}
-                  onChange={e => setNombre(e.target.value)}
+                  onChange={(e) => setNombre(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                   placeholder="Ej: Corralón del Valle S.A."
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">Teléfono</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Teléfono
+                  </label>
                   <input
                     type="text"
                     value={telefono}
-                    onChange={e => setTelefono(e.target.value)}
+                    onChange={(e) => setTelefono(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                     placeholder="Ej: 011-4455-6677"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">Correo Electrónico</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Correo Electrónico
+                  </label>
                   <input
                     type="email"
                     value={email}
-                    onChange={e => setEmail(e.target.value)}
+                    onChange={(e) => setEmail(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                     placeholder="ventas@proveedor.com"
                   />
@@ -251,31 +308,37 @@ function ProveedoresContent() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">Dirección</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Dirección
+                  </label>
                   <input
                     type="text"
                     value={direccion}
-                    onChange={e => setDireccion(e.target.value)}
+                    onChange={(e) => setDireccion(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                     placeholder="Ej: Ruta 8 Km 50"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">CUIT</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    CUIT
+                  </label>
                   <input
                     type="text"
                     value={cuit}
-                    onChange={e => setCuit(e.target.value)}
+                    onChange={(e) => setCuit(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                     placeholder="30-71234567-9"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Observaciones</label>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Observaciones
+                </label>
                 <textarea
                   value={observaciones}
-                  onChange={e => setObservaciones(e.target.value)}
+                  onChange={(e) => setObservaciones(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500 resize-none h-20"
                   placeholder="Detalles o notas del proveedor..."
                 />
@@ -310,10 +373,14 @@ function ProveedoresContent() {
                 <span className="text-xs font-mono bg-slate-950 text-amber-500 px-2.5 py-1 rounded border border-slate-800 font-bold mr-2">
                   #{proveedorSeleccionado.idProveedor}
                 </span>
-                <h2 className="text-xl font-bold text-white inline-block">{proveedorSeleccionado.nombre}</h2>
-                <p className="text-xs text-slate-400 mt-1">Catálogo de artículos provistos e histórico de costos y aumentos.</p>
+                <h2 className="text-xl font-bold text-white inline-block">
+                  {proveedorSeleccionado.nombre}
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Catálogo de artículos provistos e histórico de costos y aumentos.
+                </p>
               </div>
-              <button 
+              <button
                 onClick={() => setProveedorSeleccionado(null)}
                 className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
               >
@@ -321,11 +388,19 @@ function ProveedoresContent() {
               </button>
             </div>
 
-            <div className="flex justify-between items-center bg-slate-950 p-4 rounded-xl border border-slate-800">
+            <div className="flex justify-between items-center bg-slate-950 p-4 rounded-xl border border-slate-800 gap-4 flex-wrap">
               <div>
-                <p className="text-xs text-slate-400 font-medium">Información de Contacto</p>
-                <p className="text-sm text-slate-200 mt-0.5">📞 {proveedorSeleccionado.telefono || 'Sin teléfono'} | ✉️ {proveedorSeleccionado.email || 'Sin email'}</p>
-                <p className="text-xs text-slate-500 mt-0.5">📍 {proveedorSeleccionado.direccion || 'Sin dirección'} (CUIT: {proveedorSeleccionado.cuit || 'N/D'})</p>
+                <p className="text-xs text-slate-400 font-medium">
+                  Información de Contacto
+                </p>
+                <p className="text-sm text-slate-200 mt-0.5">
+                  📞 {proveedorSeleccionado.telefono || 'Sin teléfono'} | ✉️{' '}
+                  {proveedorSeleccionado.email || 'Sin email'}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  📍 {proveedorSeleccionado.direccion || 'Sin dirección'} (CUIT:{' '}
+                  {proveedorSeleccionado.cuit || 'N/D'})
+                </p>
               </div>
               <button
                 onClick={() => setModalPrecioAbierto(true)}
@@ -339,9 +414,15 @@ function ProveedoresContent() {
             <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
               <div className="px-4 py-3 bg-slate-900/50 border-b border-slate-800 flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                  <History className="w-4 h-4 text-amber-500" /> Artículos y Evolución de Precios
+                  <History className="w-4 h-4 text-amber-500" /> Artículos y
+                  Evolución de Precios
                 </span>
-                <span className="text-xs text-slate-500">{proveedorSeleccionado.productosOfrecidos ? proveedorSeleccionado.productosOfrecidos.length : 0} productos registrados</span>
+                <span className="text-xs text-slate-500">
+                  {proveedorSeleccionado.productosOfrecidos
+                    ? proveedorSeleccionado.productosOfrecidos.length
+                    : 0}{' '}
+                  productos registrados
+                </span>
               </div>
               <div className="overflow-x-auto max-h-96">
                 <table className="w-full text-left text-sm text-slate-300">
@@ -350,39 +431,74 @@ function ProveedoresContent() {
                       <th className="px-4 py-3">Código</th>
                       <th className="px-4 py-3">Nombre del Producto</th>
                       <th className="px-4 py-3 text-right">Precio Actual ($)</th>
-                      <th className="px-4 py-3 text-right">Historial de Costos (Aumentos)</th>
+                      <th className="px-4 py-3 text-right">
+                        Historial de Costos (Aumentos)
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
-                    {proveedorSeleccionado.productosOfrecidos && proveedorSeleccionado.productosOfrecidos.length > 0 ? (
-                      proveedorSeleccionado.productosOfrecidos.map((item: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-slate-900/40">
-                          <td className="px-4 py-3 font-mono text-xs text-amber-400 font-semibold">{item.codigoProducto || 'S/C'}</td>
-                          <td className="px-4 py-3 font-medium text-slate-100">{item.nombreProducto || 'Artículo sin nombre'}</td>
-                          <td className="px-4 py-3 text-right font-bold text-emerald-400">
-                            ${(item.precioUnitarioActual ?? 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="text-xs text-slate-400 space-y-1 inline-block text-left">
-                              {item.historialPrecios && item.historialPrecios.length > 0 ? (
-                                item.historialPrecios.map((h: any, hIdx: number) => (
-                                  <div key={hIdx} className="font-mono text-[11px] flex items-center gap-1.5 justify-end bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
-                                    <span className="text-slate-500">{h.fecha}:</span>
-                                    <span className="text-slate-200 font-semibold">${(h.precio ?? 0).toLocaleString('es-AR')}</span>
-                                    {hIdx > 0 && <ArrowUpRight className="w-3 h-3 text-amber-400 inline" />}
-                                  </div>
-                                ))
-                              ) : (
-                                <span className="text-slate-600 text-xs italic">Sin registros previos</span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                    {proveedorSeleccionado.productosOfrecidos &&
+                    proveedorSeleccionado.productosOfrecidos.length > 0 ? (
+                      proveedorSeleccionado.productosOfrecidos.map(
+                        (item: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-slate-900/40">
+                            <td className="px-4 py-3 font-mono text-xs text-amber-400 font-semibold">
+                              {item.codigoProducto || 'S/C'}
+                            </td>
+                            <td className="px-4 py-3 font-medium text-slate-100">
+                              {item.nombreProducto || 'Artículo sin nombre'}
+                            </td>
+                            <td className="px-4 py-3 text-right font-bold text-emerald-400">
+                              $
+                              {(
+                                item.precioUnitarioActual ?? 0
+                              ).toLocaleString('es-AR', {
+                                minimumFractionDigits: 2,
+                              })}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="text-xs text-slate-400 space-y-1 inline-block text-left">
+                                {item.historialPrecios &&
+                                item.historialPrecios.length > 0 ? (
+                                  item.historialPrecios.map(
+                                    (h: any, hIdx: number) => (
+                                      <div
+                                        key={hIdx}
+                                        className="font-mono text-[11px] flex items-center gap-1.5 justify-end bg-slate-900 px-2 py-0.5 rounded border border-slate-800"
+                                      >
+                                        <span className="text-slate-500">
+                                          {h.fecha}:
+                                        </span>
+                                        <span className="text-slate-200 font-semibold">
+                                          $
+                                          {(
+                                            h.precio ?? 0
+                                          ).toLocaleString('es-AR')}
+                                        </span>
+                                        {hIdx > 0 && (
+                                          <ArrowUpRight className="w-3 h-3 text-amber-400 inline" />
+                                        )}
+                                      </div>
+                                    )
+                                  )
+                                ) : (
+                                  <span className="text-slate-600 text-xs italic">
+                                    Sin registros previos
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      )
                     ) : (
                       <tr>
-                        <td colSpan={4} className="px-6 py-8 text-center text-slate-500 text-xs">
-                          Este proveedor aún no tiene artículos asociados ni precios cargados.
+                        <td
+                          colSpan={4}
+                          className="px-6 py-8 text-center text-slate-500 text-xs"
+                        >
+                          Este proveedor aún no tiene artículos asociados ni precios
+                          cargados.
                         </td>
                       </tr>
                     )}
@@ -410,42 +526,59 @@ function ProveedoresContent() {
           <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-2xl p-6 shadow-2xl relative text-slate-100">
             <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Tag className="w-4 h-4 text-amber-500" /> Asignar / Actualizar Precio
+                <Tag className="w-4 h-4 text-amber-500" /> Asignar / Actualizar
+                Precio
               </h3>
-              <button onClick={() => setModalPrecioAbierto(false)} className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer">
+              <button
+                onClick={() => setModalPrecioAbierto(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <form onSubmit={handleAsociarPrecio} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Seleccionar Producto del Inventario *</label>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Seleccionar Producto del Inventario *
+                </label>
                 <select
                   required
                   value={productoIdSeleccionado}
-                  onChange={e => setProductoIdSeleccionado(e.target.value)}
+                  onChange={(e) => setProductoIdSeleccionado(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                 >
                   <option value="">-- Seleccionar producto --</option>
-                  {productos.map((p: { id: string; codigo: string; nombre: string }) => (
-                    <option key={p.id} value={p.id}>
-                      {p.codigo} - {p.nombre}
-                    </option>
-                  ))}
+                  {productos.map(
+                    (p: { id: string; codigo: string; nombre: string }) => (
+                      <option key={p.id} value={p.id}>
+                        {p.codigo} - {p.nombre}
+                      </option>
+                    )
+                  )}
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Nuevo Precio de Costo ($) *</label>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Nuevo Precio de Costo ($) *
+                </label>
                 <input
                   type="number"
                   step="0.01"
                   required
                   placeholder="0.00"
                   value={nuevoPrecio}
-                  onChange={e => setNuevoPrecio(e.target.value)}
+                  onChange={(e) => setNuevoPrecio(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 px-3 py-2 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-amber-500"
                 />
+                {puntosReferenciaNuevoCosto > 0 && (
+                  <p className="text-[11px] text-amber-400 font-mono mt-1.5 inline-flex items-center gap-1">
+                    <Coins className="w-3.5 h-3.5" />
+                    Ref. 1% Moneda Zeta por unidad:{' '}
+                    {puntosReferenciaNuevoCosto.toLocaleString('es-AR')} pts
+                  </p>
+                )}
               </div>
 
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
