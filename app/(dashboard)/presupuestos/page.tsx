@@ -557,7 +557,7 @@ export default function PresupuestosPage() {
     });
   };
 
-  const enviarWhatsAppPresupuesto = async () => {
+    const enviarWhatsAppPresupuesto = async () => {
     if (!telefonoCliente || itemsPresupuesto.length === 0) {
       alert(
         'Por favor, ingresa el teléfono del cliente y al menos un producto para enviar el presupuesto.'
@@ -592,6 +592,11 @@ export default function PresupuestosPage() {
 
     const blobImagen = await generarImagenPresupuestoBlob();
 
+    // Solo usar el menú nativo "Compartir" en celulares (en Windows abre el panel de la PC y no WhatsApp)
+    const esMovil =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
     if (blobImagen) {
       const archivoImagen = new File(
         [blobImagen],
@@ -599,9 +604,8 @@ export default function PresupuestosPage() {
         { type: 'image/png' }
       );
 
-      // Si el dispositivo/navegador soporta compartir archivos directamente (móviles / Chrome moderno)
       if (
-        typeof navigator !== 'undefined' &&
+        esMovil &&
         typeof navigator.canShare === 'function' &&
         navigator.canShare({ files: [archivoImagen] })
       ) {
@@ -617,7 +621,17 @@ export default function PresupuestosPage() {
         }
       }
 
-      // En escritorio: descarga la imagen PNG y abre WhatsApp con el resumen
+      // En PC: copia la imagen al portapapeles (para solo hacer Ctrl+V en WhatsApp) y además la descarga
+      try {
+        if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+          await navigator.clipboard.write([
+            new ClipboardItem({ 'image/png': blobImagen }),
+          ]);
+        }
+      } catch {
+        // Si el navegador bloquea el portapapeles, sigue con la descarga normal
+      }
+
       const urlDescarga = URL.createObjectURL(blobImagen);
       const link = document.createElement('a');
       link.href = urlDescarga;
@@ -633,6 +647,7 @@ export default function PresupuestosPage() {
     )}`;
     window.open(urlWhatsApp, '_blank');
   };
+
 
   return (
     <div className="p-8 space-y-6">
