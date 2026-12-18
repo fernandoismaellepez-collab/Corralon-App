@@ -66,6 +66,20 @@ const obtenerISOFechaLocal = (fechaStr: string): string | null => {
   )}-${String(f.getDate()).padStart(2, '0')}`;
 };
 
+const esPedidoMostrador = (pedido: any): boolean => {
+  const nombre = String(
+    pedido?.nombreCliente || pedido?.cliente || pedido?.clienteNombre || ''
+  )
+    .trim()
+    .toLowerCase();
+  if (nombre.includes('mostrador')) return true;
+
+  const canal = String(pedido?.canal || pedido?.tipoVenta || '')
+    .trim()
+    .toLowerCase();
+  return canal === 'mostrador';
+};
+
 export default function DashboardPage() {
   const router = useRouter();
   const { productos, pedidos, clientes, rolUsuario } = useInventario();
@@ -167,8 +181,7 @@ export default function DashboardPage() {
       const [y, m] = mesSeleccionado.split('-').map(Number);
       if (!y || !m) return 30;
       const hoy = new Date();
-      const esMesActual =
-        hoy.getFullYear() === y && hoy.getMonth() + 1 === m;
+      const esMesActual = hoy.getFullYear() === y && hoy.getMonth() + 1 === m;
       const totalDiasMes = new Date(y, m, 0).getDate();
       return esMesActual ? Math.max(1, hoy.getDate()) : totalDiasMes;
     }
@@ -198,9 +211,24 @@ export default function DashboardPage() {
   ).length;
   const totalClientes = clientes.length;
 
-  const ingresosTotales = pedidosFiltrados
-    .filter((p) => p.estado !== 'Cancelado')
-    .reduce((acc, p) => acc + Number(p.total || 0), 0);
+  const pedidosValidosPeriodo = pedidosFiltrados.filter(
+    (p) => p.estado !== 'Cancelado'
+  );
+  const ingresosTotales = pedidosValidosPeriodo.reduce(
+    (acc, p) => acc + Number(p.total || 0),
+    0
+  );
+
+  // Discriminado Cliente Mostrador vs Resto
+  const pedidosMostradorPeriodo = pedidosValidosPeriodo.filter(esPedidoMostrador);
+  const ventasMostrador = pedidosMostradorPeriodo.reduce(
+    (acc, p) => acc + Number(p.total || 0),
+    0
+  );
+  const cantidadPedidosMostrador = pedidosMostradorPeriodo.length;
+  const porcentajeMostrador =
+    ingresosTotales > 0 ? (ventasMostrador / ingresosTotales) * 100 : 0;
+  const ventasResto = Math.max(0, ingresosTotales - ventasMostrador);
 
   const ultimosPedidos = pedidosFiltrados.slice(0, 5);
 
@@ -328,12 +356,42 @@ export default function DashboardPage() {
         apariciones: number;
       }
     > = {
-      Lunes: { nombreDia: 'Lunes', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
-      Martes: { nombreDia: 'Martes', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
-      Miércoles: { nombreDia: 'Miércoles', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
-      Jueves: { nombreDia: 'Jueves', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
-      Viernes: { nombreDia: 'Viernes', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
-      Sábado: { nombreDia: 'Sábado', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
+      Lunes: {
+        nombreDia: 'Lunes',
+        totalFacturado: 0,
+        cantidadPedidos: 0,
+        apariciones: 0,
+      },
+      Martes: {
+        nombreDia: 'Martes',
+        totalFacturado: 0,
+        cantidadPedidos: 0,
+        apariciones: 0,
+      },
+      Miércoles: {
+        nombreDia: 'Miércoles',
+        totalFacturado: 0,
+        cantidadPedidos: 0,
+        apariciones: 0,
+      },
+      Jueves: {
+        nombreDia: 'Jueves',
+        totalFacturado: 0,
+        cantidadPedidos: 0,
+        apariciones: 0,
+      },
+      Viernes: {
+        nombreDia: 'Viernes',
+        totalFacturado: 0,
+        cantidadPedidos: 0,
+        apariciones: 0,
+      },
+      Sábado: {
+        nombreDia: 'Sábado',
+        totalFacturado: 0,
+        cantidadPedidos: 0,
+        apariciones: 0,
+      },
     };
 
     const nombresDias = [
@@ -588,6 +646,54 @@ export default function DashboardPage() {
         ))}
       </div>
 
+      {/* DISCRIMINADO CLIENTE MOSTRADOR VS RESTO */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="p-3 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
+            <ShoppingBag className="w-6 h-6" />
+          </div>
+          <div>
+            <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider block">
+              Ventas Mostrador — Cliente Mostrador ({etiquetaPeriodo})
+            </span>
+            <div className="flex flex-wrap items-baseline gap-3">
+              <span className="text-2xl font-black font-mono text-white">
+                $
+                {ventasMostrador.toLocaleString('es-AR', {
+                  minimumFractionDigits: 2,
+                })}
+              </span>
+              <span className="text-xs font-mono font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-lg">
+                {porcentajeMostrador.toFixed(1)}% del total ·{' '}
+                {cantidadPedidosMostrador} ped.
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="text-xs text-slate-400 font-mono flex flex-wrap items-center gap-4">
+          <span>
+            Resto / Clientes:{' '}
+            <strong className="text-slate-200">
+              $
+              {ventasResto.toLocaleString('es-AR', {
+                minimumFractionDigits: 2,
+              })}
+            </strong>
+          </span>
+          <span className="text-slate-600">|</span>
+          <span>
+            Total período:{' '}
+            <strong className="text-emerald-400">
+              $
+              {ingresosTotales.toLocaleString('es-AR', {
+                minimumFractionDigits: 2,
+              })}
+            </strong>
+          </span>
+        </div>
+      </div>
+
       {/* 3. CENTRO DE INTELIGENCIA COMERCIAL */}
       <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
@@ -748,7 +854,13 @@ export default function DashboardPage() {
                       rankingDiasSemana.map((sem, idx) => (
                         <tr key={idx} className="hover:bg-slate-900/60">
                           <td className="px-3 py-3 text-center font-mono font-bold">
-                            {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
+                            {idx === 0
+                              ? '🥇'
+                              : idx === 1
+                              ? '🥈'
+                              : idx === 2
+                              ? '🥉'
+                              : `#${idx + 1}`}
                           </td>
                           <td className="px-3 py-3 font-bold text-white">
                             {sem.nombreDia}
@@ -769,7 +881,10 @@ export default function DashboardPage() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={5} className="text-center py-6 text-slate-500">
+                        <td
+                          colSpan={5}
+                          className="text-center py-6 text-slate-500"
+                        >
                           Sin datos de ventas.
                         </td>
                       </tr>
@@ -799,7 +914,13 @@ export default function DashboardPage() {
                       rankingDiasExactos.slice(0, 6).map((dia, idx) => (
                         <tr key={idx} className="hover:bg-slate-900/60">
                           <td className="px-3 py-3 text-center font-mono font-bold">
-                            {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
+                            {idx === 0
+                              ? '🥇'
+                              : idx === 1
+                              ? '🥈'
+                              : idx === 2
+                              ? '🥉'
+                              : `#${idx + 1}`}
                           </td>
                           <td className="px-3 py-3 font-mono text-white font-bold">
                             {dia.fecha}
@@ -814,7 +935,10 @@ export default function DashboardPage() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={4} className="text-center py-6 text-slate-500">
+                        <td
+                          colSpan={4}
+                          className="text-center py-6 text-slate-500"
+                        >
                           Sin datos de ventas.
                         </td>
                       </tr>
