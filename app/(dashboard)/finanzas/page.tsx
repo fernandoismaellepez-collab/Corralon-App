@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useInventario } from '@/context/InventarioContext';
 import { ProveedoresProvider, useProveedores } from '@/context/ProveedoresContext';
 import {
@@ -10,13 +10,34 @@ import {
   ArrowUpRight,
   PackageCheck,
   Calculator,
-  PlusCircle,
   Trash2,
   Receipt,
   Building2,
   FileSpreadsheet,
+  Calendar,
+  RotateCcw,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+
+function obtenerFechaISO(registro: any): Date | null {
+  const raw =
+    registro?.creado_en ||
+    registro?.fecha ||
+    registro?.created_at ||
+    registro?.timestamp ||
+    registro?.fechaCreacion;
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function obtenerClaveMes(registro: any): string | null {
+  const fecha = obtenerFechaISO(registro);
+  if (!fecha) return null;
+  const y = fecha.getFullYear();
+  const m = String(fecha.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
 
 function FinanzasContent() {
   const { productos, pedidos, gastosFijos, setGastosFijos } = useInventario();
@@ -24,6 +45,19 @@ function FinanzasContent() {
 
   const [mounted, setMounted] = useState(false);
   const [editandoGastos, setEditandoGastos] = useState(false);
+
+  // Filtro de período: por defecto el mes en curso (ej. 2026-12)
+  const mesActualDefault = useMemo(() => {
+    const hoy = new Date();
+    return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+  }, []);
+
+  const [modoFiltro, setModoFiltro] = useState<'mes' | 'rango' | 'todo'>('mes');
+  const [mesSeleccionado, setMesSeleccionado] = useState<string>(mesActualDefault);
+  const [fechaDesde, setFechaDesde] = useState<string>(`${mesActualDefault}-01`);
+  const [fechaHasta, setFechaHasta] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
 
   const [gastosFijosBase, setGastosFijosBase] = useState<number>(() => {
     return Number(gastosFijos) > 5000000 ? Number(gastosFijos) : 8150000;
@@ -156,6 +190,63 @@ function FinanzasContent() {
     }
   }, [adelantosFijos]);
 
+  const estaEnPeriodo = useCallback(
+    (registro: any): boolean => {
+      if (modoFiltro === 'todo') return true;
+
+      const fecha = obtenerFechaISO(registro);
+      if (!fecha) return modoFiltro === 'mes' && mesSeleccionado === mesActualDefault;
+
+      if (modoFiltro === 'mes') {
+        const clave = `${fecha.getFullYear()}-${String(
+          fecha.getMonth() + 1
+        ).padStart(2, '0')}`;
+        return clave === mesSeleccionado;
+      }
+
+      const isoDia = fecha.toISOString().slice(0, 10);
+      if (fechaDesde && isoDia < fechaDesde) return false;
+      if (fechaHasta && isoDia > fechaHasta) return false;
+      return true;
+    },
+    [modoFiltro, mesSeleccionado, mesActualDefault, fechaDesde, fechaHasta]
+  );
+
+  // Meses disponibles en pedidos/movimientos para selector rápido
+  const mesesDisponibles = useMemo(() => {
+    const setMeses = new Set<string>([mesActualDefault]);
+    [...pedidos, ...gastosOperativos, ...adelantosFijos, ...movimientosCaja].forEach(
+      (r) => {
+        const clave = obtenerClaveMes(r);
+        if (clave) setMeses.add(clave);
+      }
+    );
+    return Array.from(setMeses).sort((a, b) => b.localeCompare(a));
+  }, [
+    pedidos,
+    gastosOperativos,
+    adelantosFijos,
+    movimientosCaja,
+    mesActualDefault,
+  ]);
+
+  const pedidosFiltrados = useMemo(
+    () => pedidos.filter((p: any) => estaEnPeriodo(p)),
+    [pedidos, estaEnPeriodo]
+  );
+  const gastosOperativosFiltrados = useMemo(
+    () => gastosOperativos.filter((g: any) => estaEnPeriodo(g)),
+    [gastosOperativos, estaEnPeriodo]
+  );
+  const adelantosFijosFiltrados = useMemo(
+    () => adelantosFijos.filter((a: any) => estaEnPeriodo(a)),
+    [adelantosFijos, estaEnPeriodo]
+  );
+  const movimientosCajaFiltrados = useMemo(
+    () => movimientosCaja.filter((m: any) => estaEnPeriodo(m)),
+    [movimientosCaja, estaEnPeriodo]
+  );
+
   const registrarGastoOperativo = (e: React.FormEvent) => {
     e.preventDefault();
     if (montoOp <= 0 || !descOp.trim()) {
@@ -163,13 +254,18 @@ function FinanzasContent() {
       return;
     }
 
+    const fechaBase =
+      modoFiltro === 'mes' && mesSeleccionado !== mesActualDefault
+        ? `${mesSeleccionado}-15T12:00:00.000Z`
+        : new Date().toISOString();
+
     const nuevoGasto = {
       id: Date.now().toString(),
       tipo: tipoGastoOp,
       categoria: categoriaOp,
       monto: Number(montoOp),
       descripcion: descOp.trim(),
-      creado_en: new Date().toISOString(),
+      creado_en: fechaBase,
     };
 
     setGastosOperativos([nuevoGasto, ...gastosOperativos]);
@@ -185,13 +281,18 @@ function FinanzasContent() {
       return;
     }
 
+    const fechaBase =
+      modoFiltro === 'mes' && mesSeleccionado !== mesActualDefault
+        ? `${mesSeleccionado}-15T12:00:00.000Z`
+        : new Date().toISOString();
+
     const nuevoPagoFijo = {
       id: Date.now().toString(),
       tipo: 'pago_fijo',
       categoria: categoriaFijo,
       monto: Number(montoFijo),
       descripcion: descFijo.trim(),
-      creado_en: new Date().toISOString(),
+      creado_en: fechaBase,
     };
 
     setAdelantosFijos([nuevoPagoFijo, ...adelantosFijos]);
@@ -212,35 +313,33 @@ function FinanzasContent() {
   const exportarExcelHistorico = () => {
     const filasCSV = [['Tipo', 'Categoría', 'Descripción', 'Monto', 'Fecha']];
 
-    adelantosFijos.forEach((a) => {
+    adelantosFijosFiltrados.forEach((a) => {
       filasCSV.push([
         'Adelanto/Pago Fijo',
         a.categoria,
         a.descripcion,
         a.monto,
-        new Date(a.creado_en).toLocaleDateString('es-AR'),
+        (obtenerFechaISO(a) || new Date()).toLocaleDateString('es-AR'),
       ]);
     });
 
-    gastosOperativos.forEach((g) => {
+    gastosOperativosFiltrados.forEach((g) => {
       filasCSV.push([
         g.tipo === 'restock' ? 'Re-stock' : 'Gasto Operativo',
         g.categoria,
         g.descripcion,
         g.monto,
-        new Date(g.creado_en).toLocaleDateString('es-AR'),
+        (obtenerFechaISO(g) || new Date()).toLocaleDateString('es-AR'),
       ]);
     });
 
-    movimientosCaja.forEach((m) => {
+    movimientosCajaFiltrados.forEach((m) => {
       filasCSV.push([
         'Egreso Caja Diaria',
         m.categoria || m.medio_pago || 'Caja',
         m.descripcion || m.concepto || '',
         Math.abs(Number(m.monto || 0)),
-        new Date(m.creado_en || m.fecha || Date.now()).toLocaleDateString(
-          'es-AR'
-        ),
+        (obtenerFechaISO(m) || new Date()).toLocaleDateString('es-AR'),
       ]);
     });
 
@@ -250,11 +349,14 @@ function FinanzasContent() {
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
+    const sufijo =
+      modoFiltro === 'mes'
+        ? mesSeleccionado
+        : modoFiltro === 'rango'
+        ? `${fechaDesde}_${fechaHasta}`
+        : 'historico';
     link.setAttribute('href', url);
-    link.setAttribute(
-      'download',
-      `historico_financiero_${new Date().toISOString().slice(0, 10)}.csv`
-    );
+    link.setAttribute('download', `historico_financiero_${sufijo}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -264,10 +366,10 @@ function FinanzasContent() {
     return null;
   }
 
-  const mesAnioActual = new Date().toISOString().slice(0, 7);
-
-  // 1. Facturación Total
-  const ventasValidas = pedidos.filter((p: any) => p.estado !== 'Cancelado');
+  // 1. Facturación del período seleccionado
+  const ventasValidas = pedidosFiltrados.filter(
+    (p: any) => p.estado !== 'Cancelado'
+  );
   const facturacionTotal = ventasValidas.reduce(
     (acc: number, p: any) => acc + Number(p.total || 0),
     0
@@ -300,33 +402,26 @@ function FinanzasContent() {
     }
   });
 
-  const totalRestockOperativo = gastosOperativos
+  const totalRestockOperativo = gastosOperativosFiltrados
     .filter((g) => g.tipo === 'restock')
     .reduce((acc, g) => acc + Number(g.monto || 0), 0);
 
   const costoVariablesTotales = costoTotalVendido + totalRestockOperativo;
 
   // 3. Gastos Operativos Diarios
-  const manualOpTotal = gastosOperativos
+  const manualOpTotal = gastosOperativosFiltrados
     .filter((g) => g.tipo === 'operativo')
     .reduce((acc, g) => acc + Number(g.monto || 0), 0);
 
-  const cajaOpTotal = movimientosCaja.reduce(
+  const cajaOpTotal = movimientosCajaFiltrados.reduce(
     (acc, m) => acc + Math.abs(Number(m.monto || 0)),
     0
   );
 
   const totalGastosOperativosDiarios = manualOpTotal + cajaOpTotal;
 
-  // 4. Adelantos del mes en curso
-  const adelantosMesActual = adelantosFijos.filter((a) => {
-    const fechaA = new Date(a.creado_en || Date.now())
-      .toISOString()
-      .slice(0, 7);
-    return fechaA === mesAnioActual;
-  });
-
-  const totalAdelantosMes = adelantosMesActual.reduce(
+  // 4. Adelantos del período
+  const totalAdelantosMes = adelantosFijosFiltrados.reduce(
     (acc, a) => acc + Number(a.monto || 0),
     0
   );
@@ -357,6 +452,13 @@ function FinanzasContent() {
     setEditandoGastos(false);
   };
 
+  const etiquetaPeriodo =
+    modoFiltro === 'mes'
+      ? `Mes: ${mesSeleccionado}`
+      : modoFiltro === 'rango'
+      ? `Del ${fechaDesde} al ${fechaHasta}`
+      : 'Histórico completo';
+
   return (
     <div className="space-y-8 pb-12 text-slate-100 p-6 sm:p-10 max-w-7xl mx-auto">
       {/* Header */}
@@ -367,18 +469,18 @@ function FinanzasContent() {
             Finanzas, Operatividad y Previsibilidad
           </h1>
           <p className="text-slate-400 mt-1 text-xs sm:text-sm">
-            Control de gastos operativos, caja diaria, pagos fijos mensuales del 1
-            al 10 y reposición.
+            Control por período ({etiquetaPeriodo}) · Caja diaria, pagos fijos y
+            reposición.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={exportarExcelHistorico}
             className="bg-emerald-600 hover:bg-emerald-500 text-slate-950 px-4 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 transition cursor-pointer shadow-lg"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            Exportar Histórico (Excel)
+            Exportar Período (CSV)
           </button>
 
           <button
@@ -388,6 +490,108 @@ function FinanzasContent() {
             <Calculator className="w-4 h-4 text-amber-500" />
             Fijos Base (${Number(gastosFijosBase).toLocaleString('es-AR')})
           </button>
+        </div>
+      </div>
+
+      {/* BARRA DE FILTRO POR MES / FECHAS */}
+      <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 mr-2">
+            <Calendar className="w-4 h-4 text-amber-500" />
+            Período:
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setModoFiltro('mes')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+              modoFiltro === 'mes'
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Por Mes
+          </button>
+          <button
+            type="button"
+            onClick={() => setModoFiltro('rango')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+              modoFiltro === 'rango'
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Rango Date
+          </button>
+          <button
+            type="button"
+            onClick={() => setModoFiltro('todo')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+              modoFiltro === 'todo'
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Todo (desde Sep)
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {modoFiltro === 'mes' && (
+            <>
+              <input
+                type="month"
+                value={mesSeleccionado}
+                onChange={(e) => setMesSeleccionado(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-amber-400 font-mono font-bold focus:outline-none focus:border-amber-500"
+              />
+              {mesesDisponibles.length > 1 && (
+                <select
+                  value={mesSeleccionado}
+                  onChange={(e) => setMesSeleccionado(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-200"
+                >
+                  {mesesDisponibles.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          )}
+
+          {modoFiltro === 'rango' && (
+            <div className="flex items-center gap-2 text-xs">
+              <label className="text-slate-400">Desde:</label>
+              <input
+                type="date"
+                value={fechaDesde}
+                onChange={(e) => setFechaDesde(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono"
+              />
+              <label className="text-slate-400">Hasta:</label>
+              <input
+                type="date"
+                value={fechaHasta}
+                onChange={(e) => setFechaHasta(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono"
+              />
+            </div>
+          )}
+
+          {(modoFiltro !== 'mes' || mesSeleccionado !== mesActualDefault) && (
+            <button
+              type="button"
+              onClick={() => {
+                setModoFiltro('mes');
+                setMesSeleccionado(mesActualDefault);
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Mes actual
+            </button>
+          )}
         </div>
       </div>
 
@@ -450,7 +654,7 @@ function FinanzasContent() {
               </h2>
               <p className="text-xs text-slate-400">
                 {gastosCubiertos
-                  ? 'El margen bruto cubre holgadamente los gastos fijos netos del mes y la operatividad.'
+                  ? 'El margen bruto cubre holgadamente los gastos fijos netos del período y la operatividad.'
                   : `Te faltan $${Math.max(
                       0,
                       egresosTotalesMes - margenBruto
@@ -481,18 +685,18 @@ function FinanzasContent() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl space-y-2">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-            Facturación Total
+            Facturación ({etiquetaPeriodo})
           </span>
           <div className="flex items-baseline justify-between">
             <h3 className="text-2xl font-black text-white">
               ${facturacionTotal.toLocaleString('es-AR')}
             </h3>
             <span className="text-xs font-semibold text-emerald-400 flex items-center">
-              <ArrowUpRight className="w-3.5 h-3.5" /> Ventas
+              <ArrowUpRight className="w-3.5 h-3.5" /> {ventasValidas.length} ped.
             </span>
           </div>
           <p className="text-[10px] text-slate-500">
-            Suma total de pedidos activos.
+            Pedidos activos en el período filtrado.
           </p>
         </div>
 
@@ -512,7 +716,7 @@ function FinanzasContent() {
 
         <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl space-y-2">
           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-            Fijos Netos (Mes) + Op. Diarios
+            Fijos Netos + Op. Diarios
           </span>
           <div className="flex items-baseline justify-between">
             <h3 className="text-2xl font-black text-amber-400">
@@ -732,15 +936,15 @@ function FinanzasContent() {
           <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl">
             <h2 className="text-sm font-bold text-slate-100 flex items-center gap-2 mb-4">
               <Receipt className="w-4 h-4 text-amber-500" />
-              Movimientos recientes
+              Movimientos del período ({etiquetaPeriodo})
             </h2>
 
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              {[...gastosOperativos, ...adelantosFijos]
+              {[...gastosOperativosFiltrados, ...adelantosFijosFiltrados]
                 .sort(
                   (a, b) =>
-                    new Date(b.creado_en).getTime() -
-                    new Date(a.creado_en).getTime()
+                    (obtenerFechaISO(b)?.getTime() || 0) -
+                    (obtenerFechaISO(a)?.getTime() || 0)
                 )
                 .map((registro) => (
                   <div
@@ -753,7 +957,9 @@ function FinanzasContent() {
                       </p>
                       <p className="text-[10px] text-slate-500 truncate">
                         {registro.categoria} ·{' '}
-                        {new Date(registro.creado_en).toLocaleDateString('es-AR')}
+                        {(
+                          obtenerFechaISO(registro) || new Date()
+                        ).toLocaleDateString('es-AR')}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
@@ -777,9 +983,10 @@ function FinanzasContent() {
                   </div>
                 ))}
 
-              {[...gastosOperativos, ...adelantosFijos].length === 0 && (
+              {[...gastosOperativosFiltrados, ...adelantosFijosFiltrados]
+                .length === 0 && (
                 <p className="text-xs text-slate-500 py-4 text-center">
-                  Todavía no hay movimientos registrados.
+                  No hay movimientos registrados en este período.
                 </p>
               )}
             </div>

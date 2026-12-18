@@ -1,7 +1,7 @@
 'use client';
 export const dynamic = 'force-dynamic';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useInventario } from '@/context/InventarioContext';
 import {
@@ -19,6 +19,8 @@ import {
   Award,
   ShoppingBag,
   AlertCircle,
+  Calendar,
+  RotateCcw,
 } from 'lucide-react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
@@ -29,14 +31,39 @@ const parsearFechaLocal = (fechaStr: string) => {
     const soloFecha = fechaStr.split('T')[0];
     const partes = soloFecha.split('-');
     if (partes.length === 3) {
-      return new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]));
+      return new Date(
+        Number(partes[0]),
+        Number(partes[1]) - 1,
+        Number(partes[2])
+      );
     }
   }
   const partes = fechaStr.split('-');
   if (partes.length === 3) {
-    return new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]));
+    return new Date(
+      Number(partes[0]),
+      Number(partes[1]) - 1,
+      Number(partes[2])
+    );
   }
   return new Date(fechaStr);
+};
+
+const obtenerClaveMesLocal = (fechaStr: string): string | null => {
+  if (!fechaStr) return null;
+  const f = parsearFechaLocal(fechaStr);
+  if (Number.isNaN(f.getTime())) return null;
+  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const obtenerISOFechaLocal = (fechaStr: string): string | null => {
+  if (!fechaStr) return null;
+  const f = parsearFechaLocal(fechaStr);
+  if (Number.isNaN(f.getTime())) return null;
+  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(f.getDate()).padStart(2, '0')}`;
 };
 
 export default function DashboardPage() {
@@ -50,6 +77,23 @@ export default function DashboardPage() {
     'productos' | 'dias'
   >('productos');
 
+  // Filtro de período (por defecto el mes actual)
+  const mesActualDefault = useMemo(() => {
+    const hoy = new Date();
+    return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+  }, []);
+
+  const [modoFiltro, setModoFiltro] = useState<'mes' | 'rango' | 'todo'>('mes');
+  const [mesSeleccionado, setMesSeleccionado] = useState<string>(mesActualDefault);
+  const [fechaDesde, setFechaDesde] = useState<string>(`${mesActualDefault}-01`);
+  const [fechaHasta, setFechaHasta] = useState<string>(() => {
+    const hoy = new Date();
+    return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(hoy.getDate()).padStart(2, '0')}`;
+  });
+
   const cargarPedidosParaRanking = useCallback(async () => {
     try {
       const { data, error } = await supabase
@@ -58,7 +102,7 @@ export default function DashboardPage() {
         .eq('id', 'pedidos')
         .single();
 
-      if (!error && data?.payload) {
+      if (!error && Array.isArray(data?.payload)) {
         setPedidosHistoricos(data.payload);
       }
     } catch (err) {
@@ -74,6 +118,73 @@ export default function DashboardPage() {
     cargarPedidosParaRanking();
   }, [rolUsuario, router, cargarPedidosParaRanking]);
 
+  const estaEnPeriodo = useCallback(
+    (fechaStr: string): boolean => {
+      if (modoFiltro === 'todo') return true;
+      if (!fechaStr) {
+        return modoFiltro === 'mes' && mesSeleccionado === mesActualDefault;
+      }
+
+      if (modoFiltro === 'mes') {
+        const clave = obtenerClaveMesLocal(fechaStr);
+        return clave === mesSeleccionado;
+      }
+
+      const iso = obtenerISOFechaLocal(fechaStr);
+      if (!iso) return false;
+      if (fechaDesde && iso < fechaDesde) return false;
+      if (fechaHasta && iso > fechaHasta) return false;
+      return true;
+    },
+    [modoFiltro, mesSeleccionado, mesActualDefault, fechaDesde, fechaHasta]
+  );
+
+  const mesesDisponibles = useMemo(() => {
+    const setMeses = new Set<string>([mesActualDefault]);
+    [...pedidos, ...pedidosHistoricos].forEach((p: any) => {
+      const clave = obtenerClaveMesLocal(p?.fecha || p?.creado_en || '');
+      if (clave) setMeses.add(clave);
+    });
+    return Array.from(setMeses).sort((a, b) => b.localeCompare(a));
+  }, [pedidos, pedidosHistoricos, mesActualDefault]);
+
+  const pedidosFiltrados = useMemo(
+    () =>
+      pedidos.filter((p: any) => estaEnPeriodo(p?.fecha || p?.creado_en || '')),
+    [pedidos, estaEnPeriodo]
+  );
+
+  const pedidosHistoricosFiltrados = useMemo(
+    () =>
+      pedidosHistoricos.filter((p: any) =>
+        estaEnPeriodo(p?.fecha || p?.creado_en || '')
+      ),
+    [pedidosHistoricos, estaEnPeriodo]
+  );
+
+  const diasActivosPeriodo = useMemo(() => {
+    if (modoFiltro === 'mes') {
+      const [y, m] = mesSeleccionado.split('-').map(Number);
+      if (!y || !m) return 30;
+      const hoy = new Date();
+      const esMesActual =
+        hoy.getFullYear() === y && hoy.getMonth() + 1 === m;
+      const totalDiasMes = new Date(y, m, 0).getDate();
+      return esMesActual ? Math.max(1, hoy.getDate()) : totalDiasMes;
+    }
+    if (modoFiltro === 'rango' && fechaDesde && fechaHasta) {
+      const d1 = parsearFechaLocal(fechaDesde).getTime();
+      const d2 = parsearFechaLocal(fechaHasta).getTime();
+      const diff = Math.ceil((d2 - d1) / (1000 * 60 * 60 * 24)) + 1;
+      return diff > 0 ? diff : 1;
+    }
+    const fechaInicioNegocio = new Date(2026, 8, 1).getTime();
+    const diff = Math.ceil(
+      (Date.now() - fechaInicioNegocio) / (1000 * 60 * 60 * 24)
+    );
+    return diff > 0 ? diff : 1;
+  }, [modoFiltro, mesSeleccionado, fechaDesde, fechaHasta]);
+
   if (rolUsuario === 'operador') {
     return null;
   }
@@ -82,25 +193,25 @@ export default function DashboardPage() {
   const stockCritico = productos.filter(
     (p) => p.stockActual <= p.stockMinimo
   ).length;
-  const pedidosPendientes = pedidos.filter(
+  const pedidosPendientes = pedidosFiltrados.filter(
     (p) => p.estado === 'Pendiente'
   ).length;
   const totalClientes = clientes.length;
 
-  const ingresosTotales = pedidos
+  const ingresosTotales = pedidosFiltrados
     .filter((p) => p.estado !== 'Cancelado')
-    .reduce((acc, p) => acc + p.total, 0);
+    .reduce((acc, p) => acc + Number(p.total || 0), 0);
 
-  const ultimosPedidos = pedidos.slice(0, 5);
+  const ultimosPedidos = pedidosFiltrados.slice(0, 5);
+
+  const etiquetaPeriodo =
+    modoFiltro === 'mes'
+      ? `Mes ${mesSeleccionado}`
+      : modoFiltro === 'rango'
+      ? `${fechaDesde} a ${fechaHasta}`
+      : 'Desde el 1° de Septiembre';
 
   const rankingProductos = (() => {
-    const fechaInicioNegocio = new Date(2026, 8, 1).getTime();
-    const hoyTime = Date.now();
-    const diffDias = Math.ceil(
-      (hoyTime - fechaInicioNegocio) / (1000 * 60 * 60 * 24)
-    );
-    const diasActivos = diffDias > 0 ? diffDias : 1;
-
     const acumulador: Record<
       string,
       {
@@ -111,7 +222,7 @@ export default function DashboardPage() {
       }
     > = {};
 
-    pedidosHistoricos.forEach((pedido: any) => {
+    pedidosHistoricosFiltrados.forEach((pedido: any) => {
       const estado = String(pedido.estado || pedido.status || '')
         .trim()
         .toLowerCase();
@@ -153,7 +264,7 @@ export default function DashboardPage() {
 
     return Object.values(acumulador)
       .map((prod) => {
-        const promedioDiario = prod.unidadesVendidas / diasActivos;
+        const promedioDiario = prod.unidadesVendidas / diasActivosPeriodo;
         const proyeccionSemanal = promedioDiario * 7;
         const prodInventario = productos.find(
           (p: any) => p.nombre.toLowerCase() === prod.nombre.toLowerCase()
@@ -180,17 +291,14 @@ export default function DashboardPage() {
       string,
       { fecha: string; totalFacturado: number; cantidadPedidos: number }
     > = {};
-    const limiteInicio = new Date(2026, 8, 1).getTime();
 
-    pedidosHistoricos.forEach((pedido: any) => {
+    pedidosHistoricosFiltrados.forEach((pedido: any) => {
       const estado = String(pedido.estado || pedido.status || '')
         .trim()
         .toLowerCase();
       if (estado === 'cancelado' || !pedido.fecha) return;
 
       const fechaObj = parsearFechaLocal(pedido.fecha);
-      if (fechaObj.getTime() < limiteInicio) return;
-
       const fechaStr = fechaObj.toLocaleDateString('es-AR');
       const montoTotal = Number(pedido.total || 0);
 
@@ -220,45 +328,14 @@ export default function DashboardPage() {
         apariciones: number;
       }
     > = {
-      Lunes: {
-        nombreDia: 'Lunes',
-        totalFacturado: 0,
-        cantidadPedidos: 0,
-        apariciones: 0,
-      },
-      Martes: {
-        nombreDia: 'Martes',
-        totalFacturado: 0,
-        cantidadPedidos: 0,
-        apariciones: 0,
-      },
-      Miércoles: {
-        nombreDia: 'Miércoles',
-        totalFacturado: 0,
-        cantidadPedidos: 0,
-        apariciones: 0,
-      },
-      Jueves: {
-        nombreDia: 'Jueves',
-        totalFacturado: 0,
-        cantidadPedidos: 0,
-        apariciones: 0,
-      },
-      Viernes: {
-        nombreDia: 'Viernes',
-        totalFacturado: 0,
-        cantidadPedidos: 0,
-        apariciones: 0,
-      },
-      Sábado: {
-        nombreDia: 'Sábado',
-        totalFacturado: 0,
-        cantidadPedidos: 0,
-        apariciones: 0,
-      },
+      Lunes: { nombreDia: 'Lunes', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
+      Martes: { nombreDia: 'Martes', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
+      Miércoles: { nombreDia: 'Miércoles', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
+      Jueves: { nombreDia: 'Jueves', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
+      Viernes: { nombreDia: 'Viernes', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
+      Sábado: { nombreDia: 'Sábado', totalFacturado: 0, cantidadPedidos: 0, apariciones: 0 },
     };
 
-    const limiteInicio = new Date(2026, 8, 1).getTime();
     const nombresDias = [
       'Domingo',
       'Lunes',
@@ -278,15 +355,13 @@ export default function DashboardPage() {
       Sábado: new Set(),
     };
 
-    pedidosHistoricos.forEach((pedido: any) => {
+    pedidosHistoricosFiltrados.forEach((pedido: any) => {
       const estado = String(pedido.estado || pedido.status || '')
         .trim()
         .toLowerCase();
       if (estado === 'cancelado' || !pedido.fecha) return;
 
       const fechaObj = parsearFechaLocal(pedido.fecha);
-      if (fechaObj.getTime() < limiteInicio) return;
-
       const diaIndex = fechaObj.getDay();
       if (diaIndex === 0) return;
 
@@ -329,8 +404,8 @@ export default function DashboardPage() {
             Tablero de Control del Corralón
           </h1>
           <p className="text-slate-400 text-sm mt-1">
-            Visión global de inventario, finanzas y comportamiento de demanda
-            (Desde el 1° de Septiembre).
+            Visión global de inventario, finanzas y comportamiento de demanda (
+            {etiquetaPeriodo}).
           </p>
         </div>
 
@@ -340,7 +415,7 @@ export default function DashboardPage() {
           </div>
           <div>
             <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-widest block">
-              Facturación Acumulada
+              Facturación ({etiquetaPeriodo})
             </span>
             <span className="text-2xl font-black font-mono text-white tracking-tight">
               $
@@ -349,6 +424,107 @@ export default function DashboardPage() {
               })}
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* FILTRO POR MES / RANGO DATE */}
+      <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl shadow-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 mr-2">
+            <Calendar className="w-4 h-4 text-amber-500" />
+            Filtrar facturación:
+          </span>
+          <button
+            type="button"
+            onClick={() => setModoFiltro('mes')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+              modoFiltro === 'mes'
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Por Mes
+          </button>
+          <button
+            type="button"
+            onClick={() => setModoFiltro('rango')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+              modoFiltro === 'rango'
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Rango Date
+          </button>
+          <button
+            type="button"
+            onClick={() => setModoFiltro('todo')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+              modoFiltro === 'todo'
+                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+            }`}
+          >
+            Todo (desde Sep)
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {modoFiltro === 'mes' && (
+            <>
+              <input
+                type="month"
+                value={mesSeleccionado}
+                onChange={(e) => setMesSeleccionado(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-amber-400 font-mono font-bold focus:outline-none focus:border-amber-500"
+              />
+              {mesesDisponibles.length > 1 && (
+                <select
+                  value={mesSeleccionado}
+                  onChange={(e) => setMesSeleccionado(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-200"
+                >
+                  {mesesDisponibles.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </>
+          )}
+
+          {modoFiltro === 'rango' && (
+            <div className="flex items-center gap-2 text-xs">
+              <label className="text-slate-400">Desde:</label>
+              <input
+                type="date"
+                value={fechaDesde}
+                onChange={(e) => setFechaDesde(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono"
+              />
+              <label className="text-slate-400">Hasta:</label>
+              <input
+                type="date"
+                value={fechaHasta}
+                onChange={(e) => setFechaHasta(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono"
+              />
+            </div>
+          )}
+
+          {(modoFiltro !== 'mes' || mesSeleccionado !== mesActualDefault) && (
+            <button
+              type="button"
+              onClick={() => {
+                setModoFiltro('mes');
+                setMesSeleccionado(mesActualDefault);
+              }}
+              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Mes actual
+            </button>
+          )}
         </div>
       </div>
 
@@ -421,8 +597,7 @@ export default function DashboardPage() {
               Comercial y Demanda
             </h2>
             <p className="text-xs text-slate-400">
-              Analiza qué se vende más y qué días rinden mejor para optimizar
-              stock y compras.
+              Analiza qué se vende más y qué días rinden mejor ({etiquetaPeriodo}).
             </p>
           </div>
 
@@ -539,8 +714,7 @@ export default function DashboardPage() {
                 ))
               ) : (
                 <div className="col-span-full py-12 text-center text-slate-500 text-xs">
-                  No hay suficientes registros de ventas desde el 1 de septiembre
-                  para calcular el ranking.
+                  No hay registros de ventas para {etiquetaPeriodo}.
                 </div>
               )}
             </div>
@@ -574,15 +748,7 @@ export default function DashboardPage() {
                       rankingDiasSemana.map((sem, idx) => (
                         <tr key={idx} className="hover:bg-slate-900/60">
                           <td className="px-3 py-3 text-center font-mono font-bold">
-                            {idx === 0 ? (
-                              <span className="text-amber-400 text-sm">🥇</span>
-                            ) : idx === 1 ? (
-                              <span className="text-slate-300 text-sm">🥈</span>
-                            ) : idx === 2 ? (
-                              <span className="text-amber-700 text-sm">🥉</span>
-                            ) : (
-                              `#${idx + 1}`
-                            )}
+                            {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
                           </td>
                           <td className="px-3 py-3 font-bold text-white">
                             {sem.nombreDia}
@@ -603,10 +769,7 @@ export default function DashboardPage() {
                       ))
                     ) : (
                       <tr>
-                        <td
-                          colSpan={5}
-                          className="text-center py-6 text-slate-500"
-                        >
+                        <td colSpan={5} className="text-center py-6 text-slate-500">
                           Sin datos de ventas.
                         </td>
                       </tr>
@@ -636,15 +799,7 @@ export default function DashboardPage() {
                       rankingDiasExactos.slice(0, 6).map((dia, idx) => (
                         <tr key={idx} className="hover:bg-slate-900/60">
                           <td className="px-3 py-3 text-center font-mono font-bold">
-                            {idx === 0 ? (
-                              <span className="text-amber-400 text-sm">🥇</span>
-                            ) : idx === 1 ? (
-                              <span className="text-slate-300 text-sm">🥈</span>
-                            ) : idx === 2 ? (
-                              <span className="text-amber-700 text-sm">🥉</span>
-                            ) : (
-                              `#${idx + 1}`
-                            )}
+                            {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
                           </td>
                           <td className="px-3 py-3 font-mono text-white font-bold">
                             {dia.fecha}
@@ -659,10 +814,7 @@ export default function DashboardPage() {
                       ))
                     ) : (
                       <tr>
-                        <td
-                          colSpan={4}
-                          className="text-center py-6 text-slate-500"
-                        >
+                        <td colSpan={4} className="text-center py-6 text-slate-500">
                           Sin datos de ventas.
                         </td>
                       </tr>
@@ -680,7 +832,7 @@ export default function DashboardPage() {
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">
           <h3 className="text-base font-bold text-white flex items-center gap-2">
             <ClipboardList className="w-5 h-5 text-amber-500" /> Últimos
-            Movimientos Operativos
+            Movimientos Operativos ({etiquetaPeriodo})
           </h3>
           <Link
             href="/pedidos"
@@ -730,7 +882,7 @@ export default function DashboardPage() {
                     </td>
                     <td className="p-3.5 text-right font-bold text-white font-mono">
                       $
-                      {pedido.total.toLocaleString('es-AR', {
+                      {Number(pedido.total || 0).toLocaleString('es-AR', {
                         minimumFractionDigits: 2,
                       })}
                     </td>
@@ -739,7 +891,7 @@ export default function DashboardPage() {
               ) : (
                 <tr>
                   <td colSpan={5} className="text-center py-8 text-slate-600">
-                    No hay pedidos recientes.
+                    No hay pedidos en este período.
                   </td>
                 </tr>
               )}
@@ -804,30 +956,16 @@ export default function DashboardPage() {
                           {ped.idPedido}
                         </span>
                         <span className="block text-[11px] text-slate-400">
-                          Cliente:{' '}
-                          <strong className="text-slate-200">
-                            {ped.cliente}
-                          </strong>{' '}
-                          ({ped.fecha})
+                          {ped.cliente} · {ped.fecha}
                         </span>
                       </div>
-                      <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 px-2.5 py-1 rounded-lg font-mono font-bold">
+                      <span className="font-mono font-bold text-amber-400">
                         {ped.cantidad} un.
                       </span>
                     </div>
                   )
                 )}
               </div>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => setProductoSeleccionadoDetalle(null)}
-                className="w-full bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold py-3 rounded-xl transition-colors cursor-pointer"
-              >
-                Cerrar Detalle
-              </button>
             </div>
           </div>
         </div>
